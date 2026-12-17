@@ -5,11 +5,6 @@ import asyncio
 import aiohttp
 import requests
 from datetime import datetime
-
-# ==========================================
-# CONFIGURATION (API Hidden via Base64)
-# ==========================================
-# Decoded value: https://iptv-org.github.io/iptv/index.m3u
 _HIDDEN_API_URL_B64 = "aHR0cHM6Ly9pcHR2LW9yZy5naXRodWIuaW8vaXB0di9pbmRleC5tM3U="
 
 def get_api_url() -> str:
