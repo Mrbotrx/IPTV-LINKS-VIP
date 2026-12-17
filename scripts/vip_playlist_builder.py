@@ -2,11 +2,13 @@ import os
 import re
 import time
 import requests
+
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 # ==========================================
-# IPTV LINKS VIP - PLAYLIST ENGINE
-# Author: KALLYAN BISWAS
+# IPTV LINKS VIP
+# PROFESSIONAL PLAYLIST GENERATOR
+# MADE BY: KALLYAN BISWAS
 # ==========================================
 
 API_URL = os.getenv("IPTV_SOURCE_URL")
@@ -20,46 +22,34 @@ WORKERS = 40
 SUFFIX = " ✪VIP✘KB"
 
 HEADERS = {
-    "User-Agent": "IPTV-LINKS-VIP/1.0",
+    "User-Agent": "Mozilla/5.0 IPTV-LINKS-VIP",
     "Accept": "*/*"
 }
 
-# Religious channels exclusion
 RELIGIOUS = [
-    "religion",
-    "religious",
-    "worship",
-    "prayer",
-    "church",
-    "islam",
-    "islamic",
-    "quran",
-    "koran",
-    "christian",
-    "christianity",
-    "hindu",
-    "hinduism",
-    "buddhist",
-    "buddhism",
-    "mosque",
-    "temple",
-    "gospel",
-    "faith",
+    "religion", "religious", "worship",
+    "prayer", "church", "islam",
+    "islamic", "quran", "koran",
+    "christian", "hindu", "hinduism",
+    "buddhist", "buddhism", "mosque",
+    "temple", "gospel", "faith",
     "spiritual"
 ]
 
 
+# ==========================================
+# DOWNLOAD SOURCE
+# ==========================================
+
 def download_playlist():
 
     if not API_URL:
-        raise RuntimeError("IPTV_SOURCE_URL secret is missing")
-
-    print("[VIP] Downloading playlist...")
+        raise RuntimeError("IPTV_SOURCE_URL secret missing")
 
     response = requests.get(
         API_URL,
         headers=HEADERS,
-        timeout=30
+        timeout=60
     )
 
     response.raise_for_status()
@@ -67,15 +57,16 @@ def download_playlist():
     return response.text
 
 
+# ==========================================
+# PARSE M3U
+# ==========================================
+
 def parse_playlist(content):
 
     channels = []
-
-    lines = content.splitlines()
-
     current = None
 
-    for line in lines:
+    for line in content.splitlines():
 
         line = line.strip()
 
@@ -85,6 +76,11 @@ def parse_playlist(content):
                 "info": line,
                 "url": None
             }
+
+        elif line.startswith("#EXTVLCOPT:") or line.startswith("#EXTGRP:"):
+
+            if current:
+                current.setdefault("extra", []).append(line)
 
         elif line and not line.startswith("#"):
 
@@ -99,6 +95,10 @@ def parse_playlist(content):
     return channels
 
 
+# ==========================================
+# ATTRIBUTE EXTRACTOR
+# ==========================================
+
 def get_attribute(info, key):
 
     match = re.search(
@@ -106,49 +106,64 @@ def get_attribute(info, key):
         info
     )
 
-    return match.group(1) if match else ""
+    return match.group(1).strip() if match else ""
 
 
-def is_religious(channel):
-
-    name = channel["info"].lower()
-
-    category = get_attribute(
-        channel["info"],
-        "group-title"
-    ).lower()
-
-    text = name + " " + category
-
-    return any(
-        word in text
-        for word in RELIGIOUS
-    )
-
+# ==========================================
+# COUNTRY DETECTION
+# ==========================================
 
 def get_country(channel):
 
+    info = channel["info"]
+
     country = get_attribute(
-        channel["info"],
+        info,
         "tvg-country"
     )
 
     return [
         x.strip().upper()
         for x in country.split(";")
+        if x.strip()
     ]
 
 
-def test_stream(channel):
+# ==========================================
+# RELIGIOUS FILTER
+# ==========================================
 
-    url = channel["url"]
+def is_religious(channel):
+
+    info = channel["info"].lower()
+
+    category = get_attribute(
+        channel["info"],
+        "group-title"
+    ).lower()
+
+    name = info.split(",", 1)[-1]
+
+    combined = category + " " + name
+
+    return any(
+        word in combined
+        for word in RELIGIOUS
+    )
+
+
+# ==========================================
+# STREAM CHECK
+# ==========================================
+
+def test_stream(channel):
 
     try:
 
         start = time.monotonic()
 
         response = requests.get(
-            url,
+            channel["url"],
             headers={
                 **HEADERS,
                 "Range": "bytes=0-2047"
@@ -163,7 +178,13 @@ def test_stream(channel):
         valid = response.status_code in (200, 206)
 
         if valid:
-            next(response.iter_content(2048), b"")
+
+            first_chunk = next(
+                response.iter_content(2048),
+                b""
+            )
+
+            valid = bool(first_chunk)
 
         response.close()
 
@@ -174,33 +195,54 @@ def test_stream(channel):
         return channel, False, 999
 
 
+# ==========================================
+# CHANNEL RENAME
+# ==========================================
+
 def rename_channel(channel, prefix):
 
     info = channel["info"]
 
-    name = info.split(",", 1)[-1].strip()
+    metadata, separator, name = info.partition(",")
+
+    if not separator:
+        name = get_attribute(info, "tvg-name")
+
+    name = name.strip()
 
     if not name:
         name = get_attribute(info, "tvg-name")
 
-    # Avoid duplicate suffix
     name = re.sub(
         r'\s*✪VIP✘KB$',
         '',
         name
     )
 
-    # Preserve channel attributes
-    new_info = info.rsplit(",", 1)[0]
+    # Preserve original attributes
+    metadata = re.sub(
+        r'group-title="[^"]*"',
+        f'group-title="{prefix}"',
+        metadata
+    )
 
-    new_info += f",{prefix} {name}{SUFFIX}"
+    if not re.search(r'group-title=', metadata):
 
-    return new_info
+        metadata += f' group-title="{prefix}"'
 
+    # Do not invent missing logo URLs
+    # Existing tvg-logo remains unchanged
+
+    return f"{metadata},{prefix} {name}{SUFFIX}"
+
+
+# ==========================================
+# PROCESS CHANNELS
+# ==========================================
 
 def process_channels(channels):
 
-    selected = []
+    candidates = []
 
     for channel in channels:
 
@@ -214,13 +256,13 @@ def process_channels(channels):
 
         if "BD" in countries:
 
-            selected.append((channel, "BD"))
+            candidates.append((channel, "BD"))
 
         elif "IN" in countries:
 
-            selected.append((channel, "IND"))
+            candidates.append((channel, "IND"))
 
-    print(f"[VIP] Candidates: {len(selected)}")
+    print("Candidates:", len(candidates))
 
     results = []
 
@@ -229,8 +271,8 @@ def process_channels(channels):
     ) as executor:
 
         futures = {
-            executor.submit(test_stream, item[0]): item[1]
-            for item in selected
+            executor.submit(test_stream, channel): prefix
+            for channel, prefix in candidates
         }
 
         for future in as_completed(futures):
@@ -242,27 +284,33 @@ def process_channels(channels):
 
             prefix = futures[future]
 
-            # India: Super Fast only
-            if prefix == "IND":
-
-                if latency > INDIA_MAX_LATENCY:
-                    continue
-
-            # Bangladesh: reachable streams
-            info = rename_channel(
-                channel,
-                prefix
-            )
+            # India Super Fast Filter
+            if prefix == "IND" and latency > INDIA_MAX_LATENCY:
+                continue
 
             results.append({
+
                 "prefix": prefix,
-                "info": info,
+
+                "info": rename_channel(
+                    channel,
+                    prefix
+                ),
+
                 "url": channel["url"],
+
+                "extra": channel.get("extra", []),
+
                 "latency": latency
+
             })
 
     return results
 
+
+# ==========================================
+# DUPLICATE REMOVAL
+# ==========================================
 
 def remove_duplicates(channels):
 
@@ -270,18 +318,22 @@ def remove_duplicates(channels):
 
     for channel in channels:
 
-        key = channel["url"].strip().lower()
+        url = channel["url"].strip().lower()
 
-        if key not in unique:
+        if url not in unique:
 
-            unique[key] = channel
+            unique[url] = channel
 
-        elif channel["latency"] < unique[key]["latency"]:
+        elif channel["latency"] < unique[url]["latency"]:
 
-            unique[key] = channel
+            unique[url] = channel
 
     return list(unique.values())
 
+
+# ==========================================
+# SAVE FINAL PLAYLIST
+# ==========================================
 
 def save_playlist(channels):
 
@@ -290,13 +342,24 @@ def save_playlist(channels):
         exist_ok=True
     )
 
-    # Bangladesh first, India second
     channels.sort(
         key=lambda x: (
             0 if x["prefix"] == "BD" else 1,
             x["info"].lower()
         )
     )
+
+    bd_count = sum(
+        x["prefix"] == "BD"
+        for x in channels
+    )
+
+    india_count = sum(
+        x["prefix"] == "IND"
+        for x in channels
+    )
+
+    total_count = len(channels)
 
     with open(
         OUTPUT,
@@ -305,41 +368,53 @@ def save_playlist(channels):
         newline="\n"
     ) as file:
 
-        # Previous IPTV LINKS header information
-        file.write(
-            "#EXTM3U\n"
-            "# IPTV LINKS VIP\n"
-            "# MADE BY : KALLYAN BISWAS\n"
-            "# FACEBOOK : www.Facebook.com/kallyan.biswas.29\n"
-            "# TELEGRAM : https://t.me/iptvlinksm3u8\n"
-            "# GROUP : https://t.me/+3jQXyzee8EBiMjE1\n"
-            "# NOTICE : সব সময় কাজ চলছে, আরো ভালো কিছু পাবেন।\n"
-            "# ========================================\n"
-        )
+        file.write("#EXTM3U\n")
+        file.write("# IPTV LINKS VIP\n")
+        file.write("# MADE BY : KALLYAN BISWAS\n")
+        file.write("# FACEBOOK : www.Facebook.com/kallyan.biswas.29\n")
+        file.write("# TELEGRAM : https://t.me/iptvlinksm3u8\n")
+        file.write("# GROUP : https://t.me/+3jQXyzee8EBiMjE1\n")
+        file.write("# NOTICE : সব সময় কাজ চলছে, আরো ভালো কিছু পাবেন।\n")
+
+        file.write(f"# TOTAL CHANNELS : {total_count}\n")
+        file.write(f"# BANGLADESH CHANNELS : {bd_count}\n")
+        file.write(f"# INDIA CHANNELS : {india_count}\n")
+
+        file.write("# ========================\n\n")
 
         for channel in channels:
 
-            file.write(
-                channel["info"] + "\n"
-            )
+            # Channel information and logo metadata
+            file.write(channel["info"] + "\n")
 
-            file.write(
-                channel["url"] + "\n"
-            )
+            # Additional M3U metadata
+            for extra in channel["extra"]:
+                file.write(extra + "\n")
 
-    print("[VIP] Playlist saved:", OUTPUT)
+            # Actual channel URL
+            file.write(channel["url"] + "\n")
 
+    print("\n========== IPTV LINKS VIP ==========")
+    print("TOTAL CHANNELS:", total_count)
+    print("BANGLADESH:", bd_count)
+    print("INDIA:", india_count)
+    print("OUTPUT:", OUTPUT)
+    print("====================================")
+
+
+# ==========================================
+# MAIN
+# ==========================================
 
 def main():
 
-    print("================================")
-    print("      IPTV LINKS VIP")
-    print("      PLAYLIST GENERATOR")
-    print("================================")
+    print("IPTV LINKS VIP STARTED")
 
     content = download_playlist()
 
     channels = parse_playlist(content)
+
+    print("SOURCE CHANNELS:", len(channels))
 
     working = process_channels(channels)
 
@@ -347,22 +422,7 @@ def main():
 
     save_playlist(final)
 
-    bd = sum(
-        1 for x in final
-        if x["prefix"] == "BD"
-    )
-
-    india = sum(
-        1 for x in final
-        if x["prefix"] == "IND"
-    )
-
-    print("--------------------------------")
-    print("Bangladesh:", bd)
-    print("India:", india)
-    print("Total:", len(final))
-    print("--------------------------------")
-
 
 if __name__ == "__main__":
+
     main()
