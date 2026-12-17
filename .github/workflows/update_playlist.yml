@@ -1,0 +1,53 @@
+name: Update IPTV Playlist
+
+on:
+  schedule:
+    # GitHub Actions এ */166 সাপোর্ট করে না। তাই প্রতি ৩ ঘণ্টা পর পর (0 */3 * * *) সেট করা হলো।
+    - cron: '0 */3 * * *'
+  workflow_dispatch: # ম্যানুয়ালি রান করার বাটন
+
+jobs:
+  generate-playlist:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Generate Playlist
+        run: python generate_playlist.py
+
+      - name: Debug Output (Check if file exists)
+        run: |
+          ls -la playlists/
+          wc -l playlists/iptvlinks_kb.m3u
+
+      - name: Commit and Push Changes
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "github-actions[bot]@users.noreply.github.com"
+          
+          # বর্তমান ব্রাঞ্চ থেকে লেটেস্ট চেঞ্জ আনা
+          git pull origin $GITHUB_REF_NAME
+          
+          git add playlists/iptvlinks_kb.m3u
+          
+          if git diff --staged --quiet; then
+            echo "✅ No changes to commit. Playlist is up to date."
+          else
+            git commit -m "chore: auto-update IPTV VIP playlist"
+            git push origin HEAD:$GITHUB_REF_NAME
+            echo "✅ Successfully pushed new playlist!"
+          fi
