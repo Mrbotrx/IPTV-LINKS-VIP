@@ -29,6 +29,17 @@ GROUP = "https://t.me/+3jQXyzee8EBiMjE1"
 
 NOTICE = "সব সময় কাজ চলছে, আরো ভালো কিছু পাবেন।"
 
+
+# ==========================================
+# PERMANENT FIRST CHANNEL
+# ==========================================
+
+PERMANENT_CHANNEL = [
+    '#EXTINF:-1 tvg-id="" tvg-name="IPTV LINKS" tvg-logo="https://raw.githubusercontent.com/Mrbotrx/Mrbotrx/refs/heads/main/IPTV_LINKS_LOGO.jpg" group-title="IPTV",IPTV LINKS',
+    'https://github.com/Mrbotrx/Mrbotrx/raw/refs/heads/main/IPTV_LINKS_VIDEO.mp4'
+]
+
+
 # ==========================================
 # SESSION
 # ==========================================
@@ -43,7 +54,7 @@ session.headers.update({
 
 
 # ==========================================
-# DOWNLOAD SOURCE PLAYLIST
+# DOWNLOAD SOURCE
 # ==========================================
 
 def download_playlist():
@@ -62,8 +73,6 @@ def download_playlist():
 
     response.raise_for_status()
 
-    print("[INFO] Source downloaded successfully.")
-
     return response.text
 
 
@@ -74,7 +83,6 @@ def download_playlist():
 def parse_playlist(content):
 
     entries = []
-
     current_entry = None
 
     for raw_line in content.splitlines():
@@ -116,7 +124,7 @@ def parse_playlist(content):
 
 
 # ==========================================
-# EXTRACT EXTINF ATTRIBUTES
+# EXTRACT ATTRIBUTES
 # ==========================================
 
 def get_attribute(extinf, attribute):
@@ -127,7 +135,11 @@ def get_attribute(extinf, attribute):
         + r'="([^"]*)"'
     )
 
-    match = re.search(pattern, extinf, re.IGNORECASE)
+    match = re.search(
+        pattern,
+        extinf,
+        re.IGNORECASE
+    )
 
     return match.group(1).strip() if match else ""
 
@@ -148,7 +160,10 @@ def get_country(entry):
 
     extinf = entry["extinf"]
 
-    country = get_attribute(extinf, "tvg-country")
+    country = get_attribute(
+        extinf,
+        "tvg-country"
+    )
 
     countries = [
         item.strip().upper()
@@ -156,9 +171,14 @@ def get_country(entry):
         if item.strip()
     ]
 
-    group = get_attribute(extinf, "group-title").lower()
+    group = get_attribute(
+        extinf,
+        "group-title"
+    ).lower()
 
-    name = get_channel_name(extinf).lower()
+    name = get_channel_name(
+        extinf
+    ).lower()
 
     language = get_attribute(
         extinf,
@@ -167,7 +187,6 @@ def get_country(entry):
 
     combined = f"{group} {name} {language}"
 
-    # Bangladesh
     if (
         "BD" in countries
         or "bangladesh" in combined
@@ -176,7 +195,6 @@ def get_country(entry):
     ):
         return "BD"
 
-    # India
     if (
         "IN" in countries
         or "india" in combined
@@ -202,16 +220,13 @@ RELIGIOUS_KEYWORDS = [
     "quran",
     "koran",
     "hajj",
-    "haj",
     "mecca",
     "madina",
-    "madinah",
     "christian",
     "christ",
     "jesus",
     "gospel",
     "bible",
-    "hindu devotional",
     "devotional",
     "spiritual",
     "bhakti",
@@ -227,7 +242,9 @@ def is_religious(entry):
 
     extinf = entry["extinf"]
 
-    name = get_channel_name(extinf).lower()
+    name = get_channel_name(
+        extinf
+    ).lower()
 
     group = get_attribute(
         extinf,
@@ -243,7 +260,7 @@ def is_religious(entry):
 
 
 # ==========================================
-# BASIC URL VALIDATION
+# URL VALIDATION
 # ==========================================
 
 def valid_url(url):
@@ -263,7 +280,7 @@ def valid_url(url):
 
 
 # ==========================================
-# STREAM AVAILABILITY TEST
+# STREAM CHECK
 # ==========================================
 
 def test_stream(entry, country):
@@ -307,16 +324,16 @@ def test_stream(entry, country):
         if status not in (200, 206):
             return None
 
-        # India: only fast-response channels
+        # India super-fast filter
         if country == "IN":
 
             if elapsed > INDIA_MAX_RESPONSE_TIME:
                 return None
 
-        # Basic availability check.
-        # HTTP response does not guarantee continuous playback.
-
-        entry["response_time"] = round(elapsed, 3)
+        entry["response_time"] = round(
+            elapsed,
+            3
+        )
 
         entry["content_type"] = content_type
 
@@ -328,7 +345,7 @@ def test_stream(entry, country):
 
 
 # ==========================================
-# DUPLICATE REMOVAL
+# REMOVE DUPLICATES
 # ==========================================
 
 def remove_duplicates(entries):
@@ -336,7 +353,6 @@ def remove_duplicates(entries):
     unique = []
 
     seen_urls = set()
-
     seen_names = set()
 
     for entry in entries:
@@ -371,21 +387,17 @@ def rename_channel(entry, number, country):
 
     extinf = entry["extinf"]
 
-    original_name = get_channel_name(extinf)
+    original_name = get_channel_name(
+        extinf
+    )
 
-    if country == "BD":
+    prefix = "BD" if country == "BD" else "IND"
 
-        prefix = "BD"
+    new_name = (
+        f"{prefix} {original_name} ✪VIP✘KB"
+    )
 
-    else:
-
-        prefix = "IND"
-
-    new_name = f"{prefix} {original_name} ✪VIP✘KB"
-
-    # Preserve original tvg-id for EPG.
-    # Add separate sequential kb-id attribute.
-
+    # Preserve original EPG tvg-id
     extinf = re.sub(
         r'\s+kb-id="[^"]*"',
         '',
@@ -393,6 +405,7 @@ def rename_channel(entry, number, country):
         flags=re.IGNORECASE
     )
 
+    # Add separate numbering attribute
     extinf = re.sub(
         r',.*$',
         f' kb-id="{number:02d}",{new_name}',
@@ -405,7 +418,7 @@ def rename_channel(entry, number, country):
 
 
 # ==========================================
-# BUILD OUTPUT
+# MAIN PLAYLIST BUILDER
 # ==========================================
 
 def build_output():
@@ -414,13 +427,12 @@ def build_output():
 
     entries = parse_playlist(source)
 
-    print("[INFO] Total source channels:", len(entries))
+    print("[INFO] Source channels:", len(entries))
 
     bd_entries = []
-
     india_entries = []
 
-    # Country classification
+    # Country filtering
     for entry in entries:
 
         country = get_country(entry)
@@ -431,8 +443,6 @@ def build_output():
         if is_religious(entry):
             continue
 
-        entry["country"] = country
-
         if country == "BD":
 
             bd_entries.append(entry)
@@ -441,70 +451,61 @@ def build_output():
 
             india_entries.append(entry)
 
-    print("[INFO] Bangladesh candidates:", len(bd_entries))
-
+    print("[INFO] BD candidates:", len(bd_entries))
     print("[INFO] India candidates:", len(india_entries))
 
     # ======================================
-    # TEST BANGLADESH CHANNELS
+    # BANGLADESH CHANNEL CHECK
     # ======================================
 
     working_bd = []
-
-    print("[INFO] Checking Bangladesh channels...")
 
     with ThreadPoolExecutor(
         max_workers=MAX_WORKERS
     ) as executor:
 
-        futures = {
+        futures = [
             executor.submit(
                 test_stream,
                 entry,
                 "BD"
-            ): entry
-
+            )
             for entry in bd_entries
-        }
+        ]
 
         for future in as_completed(futures):
 
             result = future.result()
 
             if result:
-
                 working_bd.append(result)
 
     print("[INFO] Working BD:", len(working_bd))
 
     # ======================================
-    # TEST INDIA CHANNELS
+    # INDIA CHANNEL CHECK
     # ======================================
 
     working_india = []
-
-    print("[INFO] Checking India super-fast channels...")
 
     with ThreadPoolExecutor(
         max_workers=MAX_WORKERS
     ) as executor:
 
-        futures = {
+        futures = [
             executor.submit(
                 test_stream,
                 entry,
                 "IN"
-            ): entry
-
+            )
             for entry in india_entries
-        }
+        ]
 
         for future in as_completed(futures):
 
             result = future.result()
 
             if result:
-
                 working_india.append(result)
 
     print("[INFO] Super-fast India:", len(working_india))
@@ -525,12 +526,16 @@ def build_output():
     # DUPLICATE REMOVAL
     # ======================================
 
-    working_bd = remove_duplicates(working_bd)
+    working_bd = remove_duplicates(
+        working_bd
+    )
 
-    working_india = remove_duplicates(working_india)
+    working_india = remove_duplicates(
+        working_india
+    )
 
     # ======================================
-    # NUMBERING
+    # CHANNEL NUMBERING
     # ======================================
 
     final_entries = []
@@ -562,7 +567,7 @@ def build_output():
         number += 1
 
     # ======================================
-    # PLAYLIST HEADER
+    # HEADER
     # ======================================
 
     bd_count = len(working_bd)
@@ -586,17 +591,32 @@ def build_output():
     ]
 
     # ======================================
-    # WRITE M3U FILE
+    # PERMANENT FIRST CHANNEL
+    # ======================================
+
+    output.extend(PERMANENT_CHANNEL)
+
+    # ======================================
+    # ADD ALL OTHER CHANNELS
     # ======================================
 
     for entry in final_entries:
 
-        output.append(entry["extinf"])
+        output.append(
+            entry["extinf"]
+        )
 
-        # Preserve extra directives such as EXTVLCOPT
-        output.extend(entry["extra"])
+        output.extend(
+            entry["extra"]
+        )
 
-        output.append(entry["url"])
+        output.append(
+            entry["url"]
+        )
+
+    # ======================================
+    # SAVE PLAYLIST
+    # ======================================
 
     os.makedirs(
         os.path.dirname(OUTPUT_FILE),
@@ -609,25 +629,35 @@ def build_output():
         encoding="utf-8"
     ) as file:
 
-        file.write("\n".join(output))
+        file.write(
+            "\n".join(output) + "\n"
+        )
 
-        file.write("\n")
+    # ======================================
+    # FINAL REPORT
+    # ======================================
 
-    print("\n========== IPTV LINKS VIP ==========")
+    print("\n================================")
 
-    print("Total:", total_count)
+    print("       IPTV LINKS VIP")
+
+    print("================================")
+
+    print("Permanent channels: 1")
 
     print("Bangladesh:", bd_count)
 
     print("India:", india_count)
 
+    print("Total playlist channels:", total_count + 1)
+
     print("Output:", OUTPUT_FILE)
 
-    print("====================================")
+    print("================================")
 
 
 # ==========================================
-# MAIN
+# RUN
 # ==========================================
 
 if __name__ == "__main__":
