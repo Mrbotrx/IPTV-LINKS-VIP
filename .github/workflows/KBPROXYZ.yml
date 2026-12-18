@@ -1,0 +1,88 @@
+name: KBPROXYZ
+
+on:
+  workflow_dispatch:
+
+  schedule:
+    - cron: "*/5 * * * *"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: KBPROXYZ
+  cancel-in-progress: false
+
+jobs:
+  generator:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Requirements
+        run: pip install -r requirements.txt
+
+      - name: Check 85 Minutes Interval
+        id: timer
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          python - <<'PY'
+          import os
+          import time
+
+          marker = ".kbprox_last_run"
+          manual = os.environ["EVENT_NAME"] == "workflow_dispatch"
+
+          last = 0
+
+          if os.path.exists(marker):
+              with open(marker) as f:
+                  last = float(f.read().strip() or 0)
+
+          due = manual or (time.time() - last >= 5100)
+
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"run={str(due).lower()}\n")
+
+          print("KBPROXYZ:", "RUN" if due else "WAIT")
+          print("Interval: 85 Minutes")
+          PY
+
+      - name: Run KBPROXYZ
+        if: steps.timer.outputs.run == 'true'
+        env:
+          API_BN: ${{ secrets.KBPROXYZ_1 }}
+          API_HI: ${{ secrets.KBPROXYZ_2 }}
+        run: |
+          python script/codekb/KBPROXYZ.py
+
+      - name: Save Timestamp
+        if: steps.timer.outputs.run == 'true'
+        run: |
+          date +%s > .kbprox_last_run
+
+      - name: Commit Playlist
+        if: steps.timer.outputs.run == 'true'
+        run: |
+          git config user.name "KBPROXYZ BOT"
+          git config user.email "kbprox-bot@users.noreply.github.com"
+
+          git add playlists/Iptvlinks/kb/vipmodx.m3u
+          git add .kbprox_last_run
+
+          if ! git diff --cached --quiet; then
+            git commit -m "KBPROXYZ Auto Update"
+            git push
+          else
+            echo "No changes detected"
+          fi
