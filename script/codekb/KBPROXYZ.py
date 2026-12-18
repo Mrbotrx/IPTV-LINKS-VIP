@@ -1,29 +1,29 @@
 import os
 import re
 import time
-import hashlib
 import requests
 import concurrent.futures
 
 from datetime import datetime, timezone
 from urllib.parse import urlparse
 
-# ==================================================
-# KBPROXYZ IPTV PLAYLIST ENGINE
-# ==================================================
+# =====================================================
+# KBPROXYZ IPTV GENERATOR
+# =====================================================
 
 APP_NAME = "KBPROXYZ"
 AUTHOR = "KALLYAN BISWAS"
 
 OUTPUT = "playlists/Iptvlinks/kb/vipmodx.m3u"
 
-# API URLs are loaded from GitHub Secrets.
+# API URLs from GitHub Secrets
 API_BN = os.getenv("API_BN", "")
 API_HI = os.getenv("API_HI", "")
 
+# Permanent channel
 LOGO_DEFAULT = (
-    "https://raw.githubusercontent.com/"
-    "Mrbotrx/Mrbotrx/refs/heads/main/IPTV_LINKS_LOGO.jpg"
+    "https://raw.githubusercontent.com/Mrbotrx/Mrbotrx/"
+    "refs/heads/main/IPTV_LINKS_LOGO.jpg"
 )
 
 PERMANENT_URL = (
@@ -35,12 +35,11 @@ WORKERS = 25
 TIMEOUT = 10
 FAST_LIMIT = 2.0
 
-# ==================================================
-# CATEGORY FILTER
-# API 2 ONLY
-# ==================================================
+# =====================================================
+# EXCLUDED CATEGORIES (API 2 ONLY)
+# =====================================================
 
-BLOCKED_CATEGORIES = {
+BLOCKED_CATEGORIES = [
     "news",
     "religious",
     "religion",
@@ -54,94 +53,69 @@ BLOCKED_CATEGORIES = {
     "weather",
     "faith",
     "sermon",
+    "church",
+    "bible",
     "islamic",
     "quran"
-}
+]
 
-# ==================================================
-# SESSION
-# ==================================================
+# =====================================================
+# HTTP SESSION
+# =====================================================
 
-SESSION = requests.Session()
+def create_session():
 
-SESSION.headers.update({
-    "User-Agent": "Mozilla/5.0 KBPROXYZ/1.0",
-    "Accept": "*/*"
-})
+    session = requests.Session()
 
+    session.headers.update({
+        "User-Agent": "Mozilla/5.0 KBPROXYZ/1.0",
+        "Accept": "*/*"
+    })
 
-# ==================================================
-# HEADER SYSTEM
-# ==================================================
-
-def create_header():
-
-    now = datetime.now(timezone.utc).strftime(
-        "%Y-%m-%d %H:%M:%S UTC"
-    )
-
-    return f"""#EXTM3U
-
-# ==================================================
-# KBPROXYZ PREMIUM IPTV PLAYLIST
-# ==================================================
-# PROJECT: IPTV-LINKS-VIP
-# AUTHOR: {AUTHOR}
-# ENGINE: KBPROXYZ
-# PLAYLIST: VIPMODX
-# UPDATED: {now}
-# AUTO UPDATE: ENABLED
-# WORKING STREAM CHECK: ENABLED
-# FAST STREAM FILTER: ENABLED
-# DUPLICATE FILTER: ENABLED
-# AUTOMATIC CHANNEL ID: ENABLED
-# LOGO COLLECTION: ENABLED
-# CATEGORY FILTER: ENABLED
-# API SOURCE: PRIVATE
-# ==================================================
-# INFORMATION:
-# Automatically generated IPTV playlist.
-# Channel availability may change.
-# Unauthorized redistribution is discouraged.
-# ==================================================
-# FACEBOOK: www.Facebook.com/kallyan.biswas.29
-# TELEGRAM: https://t.me/iptvlinksm3u8
-# TELEGRAM GROUP: https://t.me/+3jQXyzee8EBiMjE1
-# ==================================================
-"""
+    return session
 
 
-# ==================================================
+# =====================================================
 # DOWNLOAD API
-# ==================================================
+# =====================================================
 
-def download_api(url):
+def download_api(url, api_name):
 
     if not url:
-        print("[ERROR] API SECRET MISSING")
-        return ""
+        raise RuntimeError(f"{api_name} SECRET MISSING")
 
     try:
 
-        response = SESSION.get(
+        session = create_session()
+
+        response = session.get(
             url,
             timeout=30
         )
 
         response.raise_for_status()
 
-        return response.text
+        content = response.text
+
+        if not content.lstrip().startswith("#EXTM3U"):
+            raise RuntimeError(
+                f"{api_name} returned invalid M3U data"
+            )
+
+        print(f"[{api_name}] Download successful")
+
+        return content
 
     except requests.RequestException as error:
 
-        print("[API ERROR]", type(error).__name__)
+        raise RuntimeError(
+            f"{api_name} download failed: {type(error).__name__}"
+        ) from error
 
-        return ""
 
-
-# ==================================================
+# =====================================================
 # M3U PARSER
-# ==================================================
+# =====================================================
 
 def parse_m3u(content):
 
@@ -156,21 +130,23 @@ def parse_m3u(content):
 
             current_info = line
 
-        elif line.startswith("http") and current_info:
+        elif line.startswith("http://") or line.startswith("https://"):
 
-            channels.append({
-                "info": current_info,
-                "url": line
-            })
+            if current_info:
 
-            current_info = None
+                channels.append({
+                    "info": current_info,
+                    "url": line
+                })
+
+                current_info = None
 
     return channels
 
 
-# ==================================================
-# ATTRIBUTE EXTRACTION
-# ==================================================
+# =====================================================
+# ATTRIBUTE EXTRACTOR
+# =====================================================
 
 def get_attribute(info, attribute):
 
@@ -183,6 +159,10 @@ def get_attribute(info, attribute):
     return match.group(1).strip() if match else ""
 
 
+# =====================================================
+# CHANNEL NAME
+# =====================================================
+
 def get_channel_name(info):
 
     if "," in info:
@@ -191,9 +171,10 @@ def get_channel_name(info):
     return "Unknown Channel"
 
 
-# ==================================================
+# =====================================================
 # CATEGORY FILTER
-# ==================================================
+# API 2 ONLY
+# =====================================================
 
 def category_allowed(channel):
 
@@ -216,21 +197,23 @@ def category_allowed(channel):
     return True
 
 
-# ==================================================
-# STREAM VALIDATION
-# ==================================================
+# =====================================================
+# STREAM CHECK
+# =====================================================
 
 def check_stream(channel):
 
-    url = channel["url"]
-
     try:
+
+        session = create_session()
 
         start = time.monotonic()
 
-        with SESSION.get(
-            url,
-            headers={"Range": "bytes=0-1023"},
+        with session.get(
+            channel["url"],
+            headers={
+                "Range": "bytes=0-1023"
+            },
             timeout=TIMEOUT,
             stream=True,
             allow_redirects=True
@@ -241,7 +224,6 @@ def check_stream(channel):
             if response.status_code not in (200, 206):
                 return None
 
-            # Require an initial response body.
             first_chunk = next(
                 response.iter_content(chunk_size=1024),
                 None
@@ -259,9 +241,9 @@ def check_stream(channel):
         return None
 
 
-# ==================================================
+# =====================================================
 # WORKING CHANNEL FILTER
-# ==================================================
+# =====================================================
 
 def filter_channels(channels, fast_only=False):
 
@@ -280,24 +262,23 @@ def filter_channels(channels, fast_only=False):
         if not parsed.netloc:
             continue
 
-        url_hash = hashlib.sha256(
-            url.encode()
-        ).hexdigest()
-
-        if url_hash in seen:
+        if url in seen:
             continue
 
-        seen.add(url_hash)
+        seen.add(url)
 
-        if fast_only and not category_allowed(channel):
-            continue
+        # API 2 category filtering
+        if fast_only:
+
+            if not category_allowed(channel):
+                continue
 
         candidates.append(channel)
 
     working = []
 
     print(
-        f"[CHECK] {len(candidates)} channels | "
+        f"[CHECK] {len(candidates)} candidates | "
         f"Fast only: {fast_only}"
     )
 
@@ -317,6 +298,7 @@ def filter_channels(channels, fast_only=False):
             if not result:
                 continue
 
+            # API 2 fast filter
             if fast_only:
 
                 if result["response_time"] > FAST_LIMIT:
@@ -324,13 +306,18 @@ def filter_channels(channels, fast_only=False):
 
             working.append(result)
 
+    # Sort fastest first
+    working.sort(
+        key=lambda item: item["response_time"]
+    )
+
     return working
 
 
-# ==================================================
+# =====================================================
 # PERMANENT CHANNEL
-# ID 001
-# ==================================================
+# CHANNEL ID 001
+# =====================================================
 
 def permanent_channel():
 
@@ -343,9 +330,9 @@ def permanent_channel():
     )
 
 
-# ==================================================
-# CHANNEL FORMATTER
-# ==================================================
+# =====================================================
+# FORMAT CHANNEL
+# =====================================================
 
 def format_channel(channel, channel_id):
 
@@ -353,7 +340,6 @@ def format_channel(channel, channel_id):
 
     name = get_channel_name(info)
 
-    # Remove an existing suffix.
     name = re.sub(
         r'\s*➤KB◑$',
         '',
@@ -367,85 +353,133 @@ def format_channel(channel, channel_id):
         "tvg-logo"
     )
 
-    tvg_name = name
-
     group = get_attribute(
         info,
         "group-title"
     ) or "General"
 
-    # Keep original logo, fallback if missing.
+    # Logo fallback
     if not logo:
         logo = LOGO_DEFAULT
 
+    # Safe group name
+    group = group.replace('"', "")
+
+    serial = f"{channel_id:03d}"
+
     return (
         f'#EXTINF:-1 '
-        f'tvg-id="{channel_id:03d}" '
-        f'tvg-name="{tvg_name} ➤KB◑" '
+        f'tvg-id="{serial}" '
+        f'tvg-name="{name} ➤KB◑" '
         f'tvg-logo="{logo}" '
         f'group-title="{group}",'
-        f'{tvg_name} ➤KB◑\n'
+        f'{name} ➤KB◑\n'
         f'{channel["url"]}\n'
     )
 
 
+# =====================================================
+# AUTOMATIC HEADER WITH CHANNEL COUNT
+# =====================================================
+
+def create_header(total_channels):
+
+    now = datetime.now(
+        timezone.utc
+    ).strftime("%Y-%m-%d %H:%M:%S UTC")
+
+    return f"""#EXTM3U
 # ==================================================
+# KBPROXYZ PREMIUM IPTV PLAYLIST
+# ==================================================
+# TOTAL CHANNELS: {total_channels}
+# AUTHOR: {AUTHOR}
+# PROJECT: IPTV-LINKS-VIP
+# ENGINE: KBPROXYZ
+# PLAYLIST: VIPMODX
+# UPDATED: {now}
+# AUTO UPDATE: ENABLED
+# WORKING STREAM CHECK: ENABLED
+# FAST STREAM FILTER: ENABLED
+# DUPLICATE FILTER: ENABLED
+# AUTOMATIC CHANNEL ID: ENABLED
+# LOGO SYSTEM: ENABLED
+# CATEGORY FILTER: ENABLED
+# API SOURCE: PRIVATE
+# ==================================================
+# INFORMATION:
+# Automatically generated IPTV playlist.
+# Channel availability may change.
+# Unauthorized redistribution is discouraged.
+# ==================================================
+# FACEBOOK: www.Facebook.com/kallyan.biswas.29
+# TELEGRAM: https://t.me/iptvlinksm3u8
+# TELEGRAM GROUP: https://t.me/+3jQXyzee8EBiMjE1
+# ==================================================
+"""
+
+
+# =====================================================
 # MAIN GENERATOR
-# ==================================================
+# =====================================================
 
 def main():
 
-    print("=" * 50)
-    print("       KBPROXYZ IPTV GENERATOR")
-    print("=" * 50)
+    print("=" * 55)
+    print("          KBPROXYZ IPTV GENERATOR")
+    print("=" * 55)
 
-    # ----------------------------------------------
-    # API 1 - BENGALI
-    # ----------------------------------------------
+    # -----------------------------------------------
+    # API 1: BENGALI
+    # -----------------------------------------------
 
-    print("\n[1] BENGALI API")
+    print("\n[1] Downloading Bengali Playlist")
 
-    bn_data = download_api(API_BN)
-
-    if not bn_data:
-        raise RuntimeError("Bengali API download failed")
+    bn_data = download_api(
+        API_BN,
+        "KBPROXYZ_1"
+    )
 
     bn_channels = parse_m3u(bn_data)
 
-    print("[BN] Found:", len(bn_channels))
+    print("[BN] Total:", len(bn_channels))
 
-    # All working channels.
+    # All working Bengali channels
     bn_working = filter_channels(
         bn_channels,
         fast_only=False
     )
 
-    # ----------------------------------------------
-    # API 2 - HINDI
-    # ----------------------------------------------
+    print("[BN] Working:", len(bn_working))
 
-    print("\n[2] HINDI API")
+    # -----------------------------------------------
+    # API 2: HINDI
+    # -----------------------------------------------
 
-    hi_data = download_api(API_HI)
+    print("\n[2] Downloading Hindi Playlist")
 
-    if not hi_data:
-        raise RuntimeError("Hindi API download failed")
+    hi_data = download_api(
+        API_HI,
+        "KBPROXYZ_2"
+    )
 
     hi_channels = parse_m3u(hi_data)
 
-    print("[HI] Found:", len(hi_channels))
+    print("[HI] Total:", len(hi_channels))
 
-    # Only allowed categories and fast streams.
+    # Allowed categories + fast working only
     hi_working = filter_channels(
         hi_channels,
         fast_only=True
     )
 
-    # ----------------------------------------------
-    # MERGE
-    # ----------------------------------------------
+    print("[HI] Fast Working:", len(hi_working))
 
-    print("\n[3] MERGING CHANNELS")
+    # -----------------------------------------------
+    # MERGE AND REMOVE DUPLICATES
+    # -----------------------------------------------
+
+    print("\n[3] Merging Channels")
 
     final_channels = []
     seen = set()
@@ -461,27 +495,47 @@ def main():
 
         final_channels.append(channel)
 
-    # ----------------------------------------------
-    # OUTPUT
-    # ----------------------------------------------
+    # -----------------------------------------------
+    # TOTAL CHANNEL COUNT
+    # Includes permanent IPTV LINKS channel
+    # -----------------------------------------------
+
+    total_channels = len(final_channels) + 1
+
+    print("\n[4] Total Channels:", total_channels)
+
+    # -----------------------------------------------
+    # CREATE OUTPUT DIRECTORY
+    # -----------------------------------------------
 
     os.makedirs(
         os.path.dirname(OUTPUT),
         exist_ok=True
     )
 
+    # -----------------------------------------------
+    # WRITE PLAYLIST
+    # -----------------------------------------------
+
+    temp_output = OUTPUT + ".tmp"
+
     with open(
-        OUTPUT,
+        temp_output,
         "w",
         encoding="utf-8"
     ) as file:
 
-        file.write(create_header())
+        # Header with accurate channel count
+        file.write(
+            create_header(total_channels)
+        )
 
-        # Permanent channel.
-        file.write(permanent_channel())
+        # Permanent channel first
+        file.write(
+            permanent_channel()
+        )
 
-        # Other channels.
+        # Other channels start at 002
         for index, channel in enumerate(
             final_channels,
             start=2
@@ -494,24 +548,38 @@ def main():
                 )
             )
 
-    # ----------------------------------------------
-    # REPORT
-    # ----------------------------------------------
+    # Replace output after successful writing
+    os.replace(
+        temp_output,
+        OUTPUT
+    )
 
-    print("\n" + "=" * 50)
+    # -----------------------------------------------
+    # FINAL REPORT
+    # -----------------------------------------------
 
-    print("KBPROXYZ COMPLETED")
+    print("\n" + "=" * 55)
+
+    print("       KBPROXYZ GENERATION SUCCESSFUL")
+
+    print("=" * 55)
 
     print("Bengali Working:", len(bn_working))
 
-    print("Hindi Fast:", len(hi_working))
+    print("Hindi Fast Working:", len(hi_working))
 
-    print("Total Channels:", len(final_channels) + 1)
+    print("Permanent Channels: 1")
 
-    print("Output:", OUTPUT)
+    print("TOTAL CHANNELS:", total_channels)
 
-    print("=" * 50)
+    print("OUTPUT:", OUTPUT)
 
+    print("=" * 55)
+
+
+# =====================================================
+# RUN
+# =====================================================
 
 if __name__ == "__main__":
 
