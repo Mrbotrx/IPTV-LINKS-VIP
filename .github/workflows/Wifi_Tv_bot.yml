@@ -1,0 +1,70 @@
+name: Wifi_Tv_bot
+
+on:
+  workflow_dispatch:
+
+  schedule:
+    # Every 2 hours (UTC)
+    - cron: "0 */2 * * *"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: NEWISP-PLAYLIST
+  cancel-in-progress: false
+
+jobs:
+  generate:
+    name: NEWISP Live TV Generator
+
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Configure Git
+        run: |
+          git config user.name "Wifi_Tv_bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Generate NEWISP Playlist
+        env:
+          NEWISP_API_URL: ${{ secrets.NEWISP_API_URL }}
+        run: |
+          python scripts/NEWISP.py
+
+      - name: Commit Playlist
+        run: |
+          git add playlists/NEWISP.m3u8
+
+          if git diff --cached --quiet; then
+            echo "No playlist changes detected."
+            exit 0
+          fi
+
+          git commit -m "Wifi_Tv_bot: Update NEWISP Playlist"
+
+          git pull --rebase origin main
+
+          git push origin HEAD:main
+
+      - name: Summary
+        if: always()
+        run: |
+          echo "================================"
+          echo "BOT: Wifi_Tv_bot"
+          echo "PROJECT: NEWISP"
+          echo "AUTO UPDATE: EVERY 2 HOURS"
+          echo "PLAYLIST: NEWISP.m3u8"
+          echo "================================"
